@@ -13,7 +13,9 @@
       gates: ask | auto        ask: stop at every review gate the project lists (story, outline, scenes, cast, shots,
                                cost, faces, render, pacing, trailer, publish) and report awaiting:<gate>; auto:
                                approve them as they come, except the cost and the YouTube upload, which always wait
-                               for the owner (OWNER_GATES). The budget cap is never touched.
+                               for the owner (OWNER_GATES). The budget cap is never touched. auto_cost: as auto,
+                               and the cost check approves itself while the estimate fits under the cap (the
+                               owner's choice, per film); the YouTube upload still waits.
       publish: none | private | unlisted | public
       deliver_days: 7
       tag: ""                  a word in the delivery file names
@@ -33,7 +35,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from ..costing import PAID_LIPSYNC, BudgetExceeded, SpendLedger
-from ..config import is_short
+from ..config import AUTO_COST, is_short
 from ..pipeline import CutDoesNotMatch, GatePending, LinesTooLong, Pipeline, PipelineBlocked
 from .queue import GATES as GATE_ORDER
 
@@ -46,6 +48,8 @@ def policy_of(cfg: dict, **overrides) -> dict:
     pol = {"gates": "ask", "publish": "none", "deliver_days": 7, "tag": ""}
     pol.update({k: v for k, v in (cfg.get("policy") or {}).items() if v is not None})
     pol.update({k: v for k, v in overrides.items() if v is not None})
+    if pol.get("gates") == AUTO_COST:                     # the reviews as under auto, and the cost check within the cap
+        pol.update(gates="auto", cost="auto")
     return pol
 
 
@@ -438,7 +442,21 @@ def cost_marker(pipeline: Pipeline, estimate: dict) -> str:
     return json.dumps({**estimate, "spent_usd": spent_usd(pipeline)}) + "\n"
 
 
-def _cost_again(pipeline: Pipeline, report: dict, why: str) -> str | None:
+BY_POLICY = "approved by policy: the estimate fits under the cap\n"   # the cost marker's first line under auto_cost
+
+
+def _cost_by_policy(pipeline: Pipeline, estimate: dict, log=print) -> None:
+    """The cost check approved by the film's own setting (gates: auto_cost) instead of the owner. Only ever called
+    after cost_gate found the estimate plus what is spent within the cap: over it, or with no cap, the run has
+    already stopped. The marker carries the estimate as an owner's approval does, so later growth is measured
+    against it; the ledger still refuses any paid call past the cap."""
+    approve(pipeline, "cost", BY_POLICY + cost_marker(pipeline, estimate))
+    cap = (pipeline.cfg.get("budget") or {}).get("max_usd")
+    log(f"  cost: about ${float(estimate.get('total_usd') or 0):.2f} approved by the film's auto-approve setting "
+        f"(${spent_usd(pipeline):.2f} spent, cap ${float(cap or 0):.2f})")
+
+
+def _cost_again(pipeline: Pipeline, report: dict, why: str, auto: bool = False, log=print) -> str | None:
     """After the plan changed mid-run (lines shortened, shots planned again): None when it costs nothing more, or
     when what was spent since the owner's approval plus the new estimate stays within it (within_approval), so the
     run goes straight on; else the state to stop in (over the cap, or the cost asked again with the new figure). An
@@ -454,6 +472,9 @@ def _cost_again(pipeline: Pipeline, report: dict, why: str) -> str | None:
     if not total or (approved(pipeline, "cost") and within_approval(pipeline, total)):
         return None
     clear(pipeline, "cost", "approved")
+    if auto:                                              # gates: auto_cost, and cost_gate found it within the cap
+        _cost_by_policy(pipeline, estimate, log)
+        return None
     hold(pipeline, "cost", cost_marker(pipeline, estimate))
     report["steps"]["cost"] = f"awaiting:cost ({why})"
     return "awaiting:cost"
@@ -612,7 +633,11 @@ def produce(pipeline: Pipeline, *, bucket: str | None = None, publish: str | Non
         fits = within_approval(pipeline, total) if was is not None else None
         grown = was is not None and (not fits if fits is not None else      # spent since, plus what is left
                                      total > was * (1 + COST_GROWTH) + 0.5)  # an older approval: the estimate alone
-        if not approved(pipeline, "cost") or grown:
+        if (not approved(pipeline, "cost") or grown) and pol.get("cost") == "auto":
+            clear(pipeline, "cost", "approved")           # gates: auto_cost, within the cap (cost_gate did not block)
+            _cost_by_policy(pipeline, report["steps"]["estimate"], log)
+            report["steps"]["cost_approved_by"] = "the film's auto-approve setting: the estimate fits under the cap"
+        elif not approved(pipeline, "cost") or grown:
             clear(pipeline, "cost", "approved")
             hold(pipeline, "cost", cost_marker(pipeline, report["steps"]["estimate"]))
             report["steps"]["cost"] = "awaiting:cost" + (f" (the cost grew past the ${was:.2f} approved)" if grown
@@ -656,7 +681,7 @@ def produce(pipeline: Pipeline, *, bucket: str | None = None, publish: str | Non
                 report["steps"]["render"] = f"blocked: {off}"
                 return finish(f"blocked:{str(off)[:120]}")
             report["steps"]["close_ups"] = f"planned again as close-ups: {', '.join(again)}"
-            stop = _cost_again(pipeline, report, "shots planned again as close-ups")
+            stop = _cost_again(pipeline, report, "shots planned again as close-ups", pol.get("cost") == "auto", log)
             if stop is None:
                 continue                                  # new first frames: the faces check stops it under "ask"
             return finish(stop)
@@ -666,7 +691,7 @@ def produce(pipeline: Pipeline, *, bucket: str | None = None, publish: str | Non
                 report["steps"]["render"] = f"blocked: {long_lines}"
                 return finish(f"blocked:{str(long_lines)[:120]}")
             report["steps"]["dialogue"] = f"shortened to fit their shots: {', '.join(shortened)}"
-            stop = _cost_again(pipeline, report, "lines shortened to fit their shots")
+            stop = _cost_again(pipeline, report, "lines shortened to fit their shots", pol.get("cost") == "auto", log)
             if stop is None:
                 continue                                  # within what the owner approved: straight on
             return finish(stop)

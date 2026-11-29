@@ -439,6 +439,25 @@ def apply_row(root: Path, row: dict) -> bool:
     return changed
 
 
+def switched_to_auto(stories_uri: str, row: dict, state: str) -> str | None:
+    """The gates setting the sheet holds now, when a run that began under another setting stopped at a review this
+    one approves by itself (config.approves_gate: never the YouTube upload; the cost check only under auto_cost);
+    else None. The owner may turn auto-approve on while a run works: the run reads its setting once, at its start,
+    so the review it then stops at is approved here and the next tick goes on. A run that began under the same
+    setting has already approved all it may, so a stop of its own is never approved again."""
+    from ..config import approves_gate
+    if not state.startswith("awaiting:"):
+        return None
+    try:
+        fresh = next((r for r in load(stories_uri, STORY_COLUMNS) if r["slug"] == row["slug"]), None)
+    except Exception:                                     # the sheet cannot be read: the film waits, as before
+        return None
+    now_set = (fresh or {}).get("gates") or ""
+    if not fresh or now_set == (row.get("gates") or "") or not approves_gate(now_set, state[9:]):
+        return None
+    return now_set
+
+
 def overrides_uri(story_uri: str) -> str:
     """<story>.overrides.yaml next to the story: rain.md -> rain.overrides.yaml."""
     head, _, tail = story_uri.rpartition("/")
@@ -795,6 +814,11 @@ def _tick(stories_uri, references_uri, projects_dir, *, bucket, produce_fn, lear
                 s.update(state=report["state"], note=(report.get("steps", {}).get("publish") or "")
                          if isinstance(report.get("steps", {}).get("publish"), str) else
                          str(report.get("steps", {}).get("publish", "")), updated=now())
+                switched = switched_to_auto(stories_uri, s, report["state"])
+                if switched:                              # the owner turned auto-approve on while this run worked
+                    s.update(state="approved", note=f"{report['state'][9:]} approved by the film's auto-approve "
+                                                    f"setting ({switched})")
+                    log(f"  story {s['slug']}: {report['state']} approved by its auto-approve setting ({switched})")
             if bucket and still_claimed(stories_uri, s["slug"], claimed_at):   # never over a run that took over
                 _backup_project(root, bucket, mirror_reviews, log)
         except RestoreFailed as exc:                      # not the film's fault: the row goes back as it was, with a

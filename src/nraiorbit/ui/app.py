@@ -18,7 +18,7 @@ from fastapi.templating import Jinja2Templates
 
 from .. import looks as looks_mod
 from .. import tools
-from ..config import quality_key, quality_names
+from ..config import AUTO_COST, GATE_POLICIES, quality_key, quality_names
 from ..planning.runtime import SHORT_MAX_S
 from ..service import feed as feed_mod
 from ..service import queue
@@ -774,6 +774,59 @@ def create_app(store: Store, settings: Settings | None = None) -> FastAPI:
                         + " (if it never arrives, choose Use the AI's own look for that character)")
         return back(f"/film/{slug}", f"{gate} approved; " + tick_now("the next step is under way"))
 
+    @app.post("/film/{slug}/auto-approve")
+    def auto_approve(slug: str, email: str = Depends(guard), on: str = Form("1")):
+        """One click, in any state: from here on this film's reviews approve themselves, and its cost check too while
+        the estimate fits under the cap (gates: auto_cost in the film's row). A review that waits now is approved
+        and a tick starts. The YouTube upload is never approved here: it waits for the owner under every setting.
+        A film stopped by an error stays stopped (an approval is not a fix), and the cap is never raised. `on=0`
+        puts the film back to ask: every step waits again."""
+        if not SLUG_RE.match(slug):
+            raise HTTPException(404)
+        turn_on = on != "0"
+        seen = next((r for r in load_rows(store, STORIES, queue.STORY_COLUMNS) if r["slug"] == slug), None)
+        drawn_first = looks_waiting(slug) if turn_on and seen and seen["state"] == "awaiting:cast" else []
+        did: dict = {}
+
+        def change(row: dict):
+            state = did["state"] = row["state"]
+            if state == "done":
+                did["refused"] = "The film is finished: nothing is left to approve. Nothing changed."
+                return False
+            row["gates"] = AUTO_COST if turn_on else "ask"   # the owner's column: a run under way keeps its claim
+            gate = state[9:] if state.startswith("awaiting:") else ""
+            if not turn_on or not gate or gate == "publish":  # nothing to approve: the upload is never approved here
+                return None
+            did["gate"] = gate
+            if gate == "cast" and drawn_first:                # a look saved but not drawn: drawn, then it goes on
+                row.update(state="retry", note=f"the owner's looks for {', '.join(drawn_first)} are drawn first",
+                           updated=queue.now())
+                return None
+            row.update(state="approved", note=f"{gate} approved in the control room by {email} (auto-approve "
+                                              "turned on)", updated=queue.now())
+        edit_row(store, slug, change)
+        if did.get("refused"):
+            return back(f"/film/{slug}", did["refused"])
+        state = did["state"]
+        if not turn_on:
+            return back(f"/film/{slug}", "Auto-approve is off: every step waits for you again."
+                        + (" The run under way finishes the step it is on first." if state == "producing" else ""))
+        goes_on = "the film goes on by itself and stops only for the YouTube upload"
+        if did.get("gate"):
+            what = (f"your look for {', '.join(drawn_first)} is drawn first" if state == "awaiting:cast" and drawn_first
+                    else f"{did['gate']} approved")
+            return back(f"/film/{slug}", f"Auto-approve is on; {what}; " + tick_now(goes_on))
+        if state == "awaiting:publish":
+            return back(f"/film/{slug}", "Auto-approve is on. The YouTube upload still waits for you: watch the film, "
+                                         "then approve it.")
+        if state == "producing":
+            return back(f"/film/{slug}", "Auto-approve is on. The run under way reads it at its next review: it then "
+                                         "goes on by itself at the runner's next check (within 15 minutes).")
+        if state.startswith("blocked:"):
+            return back(f"/film/{slug}", "Auto-approve is on, but this film is stopped by an error, not waiting for an "
+                                         "approval: use Fix this or Retry on the card.")
+        return back(f"/film/{slug}", "Auto-approve is on; " + tick_now(goes_on))
+
     def looks_waiting(slug: str) -> list[str]:
         """Characters whose saved look the cast step has not taken in yet."""
         given = films._yaml(store, f"{looks_mod.film_folder(slug)}/{looks_mod.CHOICES}")
@@ -1181,7 +1234,7 @@ def create_app(store: Store, settings: Settings | None = None) -> FastAPI:
         def change(row: dict):
             if budget:
                 row["budget_usd"] = money_text(cap)
-            if gates in ("ask", "auto"):
+            if gates in GATE_POLICIES:
                 row["gates"] = gates
             if publish in ("none", "private", "unlisted", "public"):
                 row["publish"] = publish

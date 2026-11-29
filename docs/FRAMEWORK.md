@@ -240,6 +240,17 @@ itself changes nothing, never approves a gate and never deletes. It is shown onl
 a re-run, a Send back or an edit of the row hides it. A code change is said, not made: the control room cannot
 change the pipeline yet.
 
+Auto-approve (2026-11-29). A film's `gates` setting has three values. `ask`: every step waits for the owner. `auto`:
+the reviews approve themselves; the cost check and the YouTube upload still wait. `auto_cost`: as `auto`, and the
+cost check approves itself too while the estimate plus what is spent fits under the film's cap (the owner's choice,
+per film; the marker says "approved by policy" and carries the estimate, so later growth is measured against it).
+The YouTube upload waits for the owner under every setting, the cap is never raised, and a film over its cap or
+without one stops as before. The film page has one button for it, **Auto-approve from here**, usable in any state:
+it writes `auto_cost` into the film's row, approves the review that waits now (the upload excepted) and starts a
+tick; the same card turns it off again. A run reads its setting once, at its start, so when the owner switches a
+film while its run works, the tick that ends at a review the new setting covers marks it approved and the next tick
+goes on. A film stopped by an error stays stopped: an approval is not a fix.
+
 ## 9. Concurrency and tick overhead (2026-10-20)
 
 Planning a film is mostly Claude calls made one after another, and every tick pays a fixed cost before it works.

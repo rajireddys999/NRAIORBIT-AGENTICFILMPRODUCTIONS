@@ -14,6 +14,7 @@ from collections import Counter, defaultdict
 import yaml
 
 from .. import tools
+from ..config import AUTO_COST, approves_itself
 from ..service import queue
 from ..post import reels as reels_mod
 from .store import Store
@@ -448,7 +449,7 @@ def looks_state(store: Store, slug: str, row: dict | None, cfg: dict, has_charac
     from ..looks import cast_gate_waits
     marks = {n.rsplit("/", 1)[-1] for n in store.list(f"{slug}/reviews/")}
     approved = "cast.approved" in marks or ((row or {}).get("state") == "approved" and "cast.pending" in marks)
-    auto = "auto" in ((row or {}).get("gates"), (cfg.get("policy") or {}).get("gates"))
+    auto = any(approves_itself(g) for g in ((row or {}).get("gates"), (cfg.get("policy") or {}).get("gates")))
     waits = cast_gate_waits(cfg) and not auto
     why = ("" if not has_characters else
            "Only films in the queue take looks: the runner brings them in." if row is None else
@@ -1086,6 +1087,7 @@ def detail(store: Store, slug: str, row: dict | None, running=(), tz=None) -> di
         "story_text": store.read_text(f"{slug}/project/input/story.md") or "",
         "ahead": rehearsal_view(_json(store, f"{slug}/reports/rehearsal.json")),
         "cap_suggest": cap_suggestion(state, cash),
+        "auto_approve": (row or {}).get("gates") == AUTO_COST,   # reviews and the cost check (within the cap) by themselves
         "fix": fixes.view(store, slug, row),
         "tools": stage_tools, "tools_line": {k: tools.line(v) for k, v in stage_tools.items()},
         "tools_planned": planned, "render_note": tools.render_note(resolved),

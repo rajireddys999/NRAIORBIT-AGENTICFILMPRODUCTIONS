@@ -15,7 +15,7 @@ import re
 from collections import Counter, defaultdict
 from functools import lru_cache
 
-from .config import (DEFAULT_CONFIG_DIR, REPO_ROOT, UnknownQuality, deep_merge, load_yaml, quality_key,
+from .config import (DEFAULT_CONFIG_DIR, GATE_POLICIES, REPO_ROOT, UnknownQuality, deep_merge, load_yaml, quality_key,
                      quality_sets, with_quality)
 from .costing import GPU_LIPSYNC, VEO_TIER_NAMES
 
@@ -103,7 +103,7 @@ def quality_set(cfg: dict) -> dict | None:
 def _apply_row(cfg: dict, row: dict) -> None:
     """The row's gates, publish and cap as apply_row will write them, on new dicts (the overrides stay the caller's)."""
     pol = dict(_sec(cfg, "policy"))
-    if row.get("gates") in ("ask", "auto"):
+    if row.get("gates") in GATE_POLICIES:
         pol["gates"] = row["gates"]
     if row.get("publish") in ("none", "private", "unlisted", "public"):
         pol["publish"] = row["publish"]

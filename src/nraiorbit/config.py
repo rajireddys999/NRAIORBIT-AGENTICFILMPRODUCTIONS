@@ -47,6 +47,30 @@ def quality_names(config_dir: Path = DEFAULT_CONFIG_DIR) -> list[str]:
     return list(quality_sets(config_dir))
 
 
+# A film's `gates` setting (the queue sheet's column, policy.gates in its pipeline.yaml):
+#   ask        every step waits for the owner
+#   auto       the reviews approve themselves; the cost check and the YouTube upload still wait
+#   auto_cost  as auto, and the cost check approves itself while the estimate fits under the cap; the YouTube
+#              upload still waits. The cap is never raised, and a film over it stops as under any setting.
+AUTO_COST = "auto_cost"
+GATE_POLICIES = ("ask", "auto", AUTO_COST)
+
+
+def approves_itself(gates) -> bool:
+    """Whether a film's gates setting lets its reviews approve themselves (auto or auto_cost)."""
+    return gates in ("auto", AUTO_COST)
+
+
+def approves_gate(gates, gate: str) -> bool:
+    """Whether this setting approves this very gate without the owner: never the YouTube upload; the cost check
+    only under auto_cost (and then only within the cap, which the cost step itself holds to)."""
+    if gate == "publish":
+        return False
+    if gate == "cost":
+        return gates == AUTO_COST
+    return approves_itself(gates)
+
+
 def quality_key(value) -> str | None:
     """A tool set's key as written in a sheet or a form (HD, " sd "), None for nothing."""
     name = str(value or "").strip().lower()

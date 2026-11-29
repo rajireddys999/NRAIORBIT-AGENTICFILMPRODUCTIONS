@@ -132,6 +132,17 @@
       {% elif not f.needs %}
       <p class="muted" style="margin-bottom:6px">Nothing needs you right now.{% if f.state == 'done' %} The film is finished: the downloads are under <a href="#deliver">Delivery</a>.{% endif %}</p>
       {% endif %}
+      {% if f.row and f.state != 'done' %}
+      <div class="auto-approve" style="border:1px dashed var(--line2);border-radius:14px;padding:10px 14px;margin:10px 0 0">
+        {% if f.auto_approve %}
+        <p class="small" style="margin:0 0 8px"><span class="badge ok">Auto-approve is on</span> Every review approves itself, and the cost check too while the estimate fits under your cap{% if f.money.cap %} ({{ f.money.cap|money }}){% endif %}. The YouTube upload still waits for you.</p>
+        <form class="inline" method="post" action="/film/{{ f.slug }}/auto-approve"><input type="hidden" name="on" value="0"><button class="sm quiet">Turn auto-approve off</button></form>
+        {% else %}
+        <form class="inline" method="post" action="/film/{{ f.slug }}/auto-approve"><input type="hidden" name="on" value="1"><button class="sm quiet">Auto-approve from here</button></form>
+        <p class="tiny dim" style="margin:8px 0 0">One click: every review approves itself from now on, starting with what waits now, and the cost check too while the estimate fits under your cap{% if f.money.cap %} ({{ f.money.cap|money }}){% endif %}. The YouTube upload still asks you, and the cap is never raised. You can turn it off at any time.</p>
+        {% endif %}
+      </div>
+      {% endif %}
       {% if f.reject_gate and f.row and not f.live and state0 not in ['new','approved','retry','producing','blocked'] %}
       <details class="reject" style="margin-top:12px">
         <summary class="small"><b>Reject…</b> · not happy with the film or trailer? Say what is wrong, and the AI editor picks the smallest fix (the sound mix, the trailer cut, a few shots made again, or an earlier step)</summary>
@@ -371,7 +382,7 @@
     {% if f.row %}
     <form method="post" action="/film/{{ f.slug }}/row" class="actions" style="margin-top:14px">
       <input name="budget" type="number" min="1" step="1" value="{{ f.row.budget_usd }}" style="width:120px" title="cap" aria-label="Budget cap"> <span class="small muted">cap</span>
-      <select name="gates" aria-label="Gates"><option value="">gates: {{ f.row.gates or f.policy.gates or 'ask' }}</option><option value="ask">ask: every step waits</option><option value="auto">auto: waits only at cost and YouTube</option></select>
+      <select name="gates" aria-label="Gates"><option value="">gates: {{ f.row.gates or f.policy.gates or 'ask' }}</option><option value="ask">ask: every step waits</option><option value="auto">auto: waits only at cost and YouTube</option><option value="auto_cost">auto + cost: waits only at YouTube (cost within the cap)</option></select>
       <select name="publish" aria-label="YouTube"><option value="">YouTube: {{ f.row.publish or f.policy.publish or 'none' }}</option>{% for p in ['none','private','unlisted','public'] %}<option value="{{ p }}">{{ p }}</option>{% endfor %}</select>
       <select name="quality" aria-label="Tool set" title="HD or SD tools; the next tick writes it into the project. Shots already made keep their clips; the rest use the new tools."><option value="">tools: {{ f.quality.label if f.quality else 'as the film says' }}</option>{% for s in f.quality_menu %}<option value="{{ s.key }}">{{ s.label }}</option>{% endfor %}</select>
       <button class="quiet">Save</button>

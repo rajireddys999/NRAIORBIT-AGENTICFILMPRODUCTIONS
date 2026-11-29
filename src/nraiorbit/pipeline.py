@@ -38,6 +38,7 @@ from .planning.runtime import (
 from .post import assemble, facelock, ffmpeg
 from .post import titlecards
 from .post.cards import Card, apply_cards
+from .post.reels import film_mark
 from .post.speech import clarify_dialogue, level_gain_db
 from .post.subtitles import write_srt
 from .post.trailer import PUNCH_DROP_S, TrailerLine, elevation_arc, plan_trailer, unmet
@@ -50,6 +51,8 @@ from .schemas import CastLock, Critique, Cue, CueSheet, Outline, SceneScript, Sh
 STAGES = ["story_bible", "outline", "scenes", "cast", "shots", "music_plan", "render", "assemble", "trailer"]
 OWNER_NOTES = "owner_notes.jsonl"            # reports/: every Send back from the control room, the latest one in force
 EDL = "edl.json"                             # reports/: where every shot and line sits in the cut (10_edit is not kept)
+CUT = "cut.json"                             # reports/: the film files that are one and the same cut (_note_cut)
+CUT_FILES = 12                               # how many of a cut's files the record remembers
 TRAILER_PLAN = "trailer_plan.json"           # reports/: the trailer as cut, kept for the editor
 TRAILER_DIRECTION = "trailer_direction.json"  # reports/: the owner's wishes for the trailer, from the editor
 OWNER_MIX = "owner_mix.json"                 # reports/: the owner's change to the mix (music level, lines over music)
@@ -1641,6 +1644,7 @@ class Pipeline:
             # a fresh container restored the master but not 10_edit (never backed up): master again from the
             # timeline the render step just re-made from the caches, so the trailer has its source; nothing paid
             self.log("  assemble: 10_edit/film_dialogue.mp4 is missing; re-mastering from the timeline")
+            self._rebuilt_from = film_mark(movie) if movie.exists() else None   # the cut as the bucket kept it
             movie.unlink(missing_ok=True)
             (self.p.edit / "movie_nocards.mp4").unlink(missing_ok=True)   # never re-card an old clean copy
             self._master(movie)
@@ -1694,6 +1698,7 @@ class Pipeline:
         if not path.exists():
             return
         tl = json.loads(path.read_text(encoding="utf-8"))
+        listed = self._read_edl()                          # the cut list as it was, before this run writes its own
         blocks = self._script_blocks()
         from .planning.fit import text_sha as _text_sha
         edl = {"film_seconds": tl.get("film_seconds"),
@@ -1704,6 +1709,66 @@ class Pipeline:
                             for e in tl["dialogue"]]}
         self.p.reports.mkdir(parents=True, exist_ok=True)
         (self.p.reports / EDL).write_text(json.dumps(edl, indent=1), encoding="utf-8")
+        self._note_cut(self.p.master / "movie.mp4", self.__dict__.pop("_rebuilt_from", None), listed)
+
+    def _read_edl(self):
+        """The cut list in reports/ as it stands (None when there is none or it cannot be read)."""
+        try:
+            return json.loads((self.p.reports / EDL).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def _cut_plan(self) -> str | None:
+        """What the cut is made of, as one fingerprint: every shot and line with its place, length and words (the
+        cut list), each shot's take, the music cues, the crowd lines, the owner's mix and the cards laid on the film.
+        The same after a fresh container masters the film again; different once any of them changes. None without
+        a timeline."""
+        import hashlib
+        try:
+            tl = json.loads((self.p.edit / "timeline.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        made_of = {"cut_list": self._read_edl(), "takes": tl.get("takes"), "crowd": tl.get("crowd"),
+                   "music": [[e.get("ref_id"), e.get("start_s"), e.get("duration_s"), e.get("gain_db")]
+                             for e in tl.get("music") or []],
+                   "mix": list(self._owner_mix()), "cards": self.cfg.get("cards")}
+        return hashlib.sha256(json.dumps(made_of, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:20]
+
+    def _note_cut(self, movie: Path, rebuilt_from: str | None, listed_before) -> None:
+        """reports/cut.json (the bucket keeps it): the film files that are one and the same cut.
+
+        A fresh container has the master but not 10_edit, so the film is mastered again from the same clips, lines
+        and music: the same cut in a new file, whose bytes differ. A step that asks "is this the cut I was made for"
+        (the title cards) reads this record, so a re-encode is not taken for a new cut. `rebuilt_from` is the mark of
+        the file that was mastered again (None when the film was not rebuilt from a kept copy). The new file joins
+        the cut's files only when what the cut is made of (_cut_plan) is unchanged; anything else starts the record
+        afresh with this file alone. A cut from before this record existed counts as the same when its cut list
+        (`listed_before`, as the bucket kept it) is the one this run wrote."""
+        if not movie.exists():
+            return
+        path = self.p.reports / CUT
+        try:
+            old = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            old = None
+        old = old if isinstance(old, dict) else {}
+        files = [f for f in old.get("files") or [] if isinstance(f, dict) and f.get("mark")]
+        known = {f["mark"] for f in files}
+        plan, mark = self._cut_plan(), film_mark(movie)
+        if plan is not None and old.get("plan") == plan and mark in known:
+            return                                         # this very file of this very cut: already noted
+        same = plan is not None and rebuilt_from is not None and rebuilt_from != mark
+        if same and old:
+            same = old.get("plan") == plan and rebuilt_from in known
+        elif same:                                         # a cut made before this record existed
+            same = listed_before is not None and listed_before == self._read_edl()
+            files = [{"mark": rebuilt_from}] if same else []
+        here = {"mark": mark, "bytes": movie.stat().st_size}
+        self.p.reports.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"plan": plan, "files": ([*files, here] if same else [here])[-CUT_FILES:]},
+                                   indent=1), encoding="utf-8")
+        if same:
+            self.log("  assemble: the same cut, encoded again (its cards and reviews stand)")
 
     def _owner_mix(self) -> tuple[float, float]:
         """The owner's change to the mix (reports/owner_mix.json, from the editor): dB added to the music, and the

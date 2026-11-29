@@ -54,6 +54,15 @@ story.md ──> story_bible ──> outline ──> scenes ──> cast ──>
 `nraiorbit produce <slug>` runs the whole row with the gates set by the project's `policy` (ask, auto, or stop) and
 writes a one-page QA and cost report at the end. The runner never raises a budget cap on its own.
 
+**The same cut, encoded again.** A tick starts on a fresh container: the finished master comes back from the bucket,
+`10_edit` does not (it is never kept), so the film is mastered again from the same clips, lines and music. That is
+the same cut in a file whose bytes differ. The assemble step notes it in `reports/cut.json`: the files that are one
+cut, joined only while what the cut is made of is unchanged (the cut list with every shot and line, each shot's
+take, the music, the crowd lines, the owner's mix, the cards laid on the film). The title cards read that record,
+so cards the owner approved stay approved and the film they were joined around goes out as approved, instead of the
+cards being written again and asked about on every tick. A cut that really changed (a Send back, a Reject, a remade
+shot, new words) starts the record afresh and gets new cards and a new look, as before.
+
 **Shorts.** The control room's New Shorts tab queues a short on the same sheet, runner and tool sets (HD or SD) as a
 film. What makes it a short is written beside its idea (`stories/<slug>.overrides.yaml`): `film.format: short`, its
 length in seconds (10 to 180, even), the `short` structure template (a hook, a turn, a payoff), an upright 1080 x 1920

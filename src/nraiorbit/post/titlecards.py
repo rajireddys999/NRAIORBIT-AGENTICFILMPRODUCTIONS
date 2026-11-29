@@ -327,6 +327,34 @@ def release(root: Path) -> dict | None:
             "captions": captions, "count": len(rec.get("slides") or []), "record": rec}
 
 
+def same_cut(root: Path, *marks) -> bool:
+    """Whether these film files are one and the same cut (reports/cut.json, written by the pipeline's assemble step
+    when a fresh container masters the film again from the same clips, lines and music): a re-encode whose bytes
+    differ, not a new cut."""
+    try:
+        cut = json.loads((Path(root) / "reports" / "cut.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    files = cut.get("files") if isinstance(cut, dict) else None
+    known = {f.get("mark") for f in files or [] if isinstance(f, dict)}
+    return bool(marks) and all(m and m in known for m in marks)
+
+
+def carry(root: Path, rec: dict | None, req: dict, mark: str, log: Callable[[str], None] = print) -> dict | None:
+    """The record, moved on to the film file as it is now when that file is the same cut encoded again (same_cut)
+    and the cards are from these very words: the cards the owner looked at stay, with their approval, and the film
+    they were joined around ships as it was approved. Any other record comes back as it is."""
+    master = Path(root) / "11_master"
+    movie = master / "movie.mp4"
+    if rec is None or rec.get("request_id") != req["id"] or rec.get("film") == mark or not (master / RELEASE).exists() \
+            or not same_cut(root, rec.get("film"), mark):
+        return rec
+    rec = {**rec, "film": mark, "film_bytes": movie.stat().st_size, "joined_around": rec.get("joined_around") or rec.get("film")}
+    (master / FOLDER / RECORD).write_text(json.dumps(rec, indent=1, ensure_ascii=False), encoding="utf-8")
+    log("  cards: kept; the film was encoded again from the same cut")
+    return rec
+
+
 def words(rec: dict) -> str:
     """The record in the owner's words: '5 cards: 12 s before the film, 18 s after'."""
     n = len(rec.get("slides") or [])
@@ -401,7 +429,8 @@ def step(pipeline, policy: dict, log: Callable[[str], None] = print) -> tuple[st
     """The runner's cards step, between QA and delivery: (what happened, words for the report). Under `ask`, a
     project whose review_gates list `cards` (the control room's template does) holds here until the owner has written
     the cards or chosen none; any film holds once cards are made, for a look. Under `auto` the cards are made from
-    the words there are and the run goes on. Cards made for an earlier cut, or from earlier words, are made again."""
+    the words there are and the run goes on. Cards made for an earlier cut, or from earlier words, are made again;
+    the same cut encoded again by a fresh container (same_cut) keeps its cards and their approval."""
     from ..service.produce import approved, clear, hold
     root = pipeline.p.root
     ask = policy.get("gates") == "ask"
@@ -419,6 +448,7 @@ def step(pipeline, policy: dict, log: Callable[[str], None] = print) -> tuple[st
         clear(pipeline, GATE)
         return "none", "none, as the owner chose; the film goes out as cut"
     mark = film_mark(pipeline.p.master / "movie.mp4")
+    rec = carry(root, rec, req, mark, log)                # the same cut in a re-encoded file keeps its cards
     current = rec is not None and rec.get("request_id") == req["id"] and rec.get("film") == mark \
         and (pipeline.p.master / RELEASE).exists()
     if current:
